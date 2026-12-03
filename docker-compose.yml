@@ -1,0 +1,58 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: motorcare
+      MYSQL_USER: motorcare
+      MYSQL_PASSWORD: motorcare123
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  backend:
+    build: ./backend
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/motorcare?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: motorcare
+      DB_PASSWORD: motorcare123
+      JWT_SECRET: "${JWT_SECRET:-MotorCareLocalDevelopmentSecretKey-ChangeBeforeDeploy-2026}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL:-admin@motorcare.local}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-ChangeMe123!}"
+      MAIL_HOST: "${MAIL_HOST:-localhost}"
+      MAIL_PORT: "${MAIL_PORT:-1025}"
+      MAIL_USERNAME: "${MAIL_USERNAME:-}"
+      MAIL_PASSWORD: "${MAIL_PASSWORD:-}"
+      MAIL_SMTP_AUTH: "${MAIL_SMTP_AUTH:-false}"
+      MAIL_SMTP_STARTTLS: "${MAIL_SMTP_STARTTLS:-false}"
+      MAIL_FROM: "${MAIL_FROM:-no-reply@motorcare.local}"
+      FRONTEND_URL: "${FRONTEND_URL:-http://localhost:5173}"
+      MQTT_ENABLED: "${MQTT_ENABLED:-false}"
+      MQTT_BROKER_URL: "${MQTT_BROKER_URL:-tcp://host.docker.internal:1883}"
+      MQTT_USERNAME: "${MQTT_USERNAME:-}"
+      MQTT_PASSWORD: "${MQTT_PASSWORD:-}"
+      MQTT_TOPIC_PREFIX: "${MQTT_TOPIC_PREFIX:-motorcare/telemetry}"
+      MOTORCARE_API_TOKEN: "${MOTORCARE_API_TOKEN:-}"
+    ports:
+      - "8080:8080"
+    volumes:
+      - motorcare_models:/app/data/models
+    depends_on:
+      mysql:
+        condition: service_healthy
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+volumes:
+  mysql_data:
+  motorcare_models:
+

@@ -1,0 +1,10 @@
+package com.motorcare.model;
+import jakarta.persistence.*; import java.time.*;
+@Entity @Table(name="analyses") public class Analysis {
+ @Id @GeneratedValue(strategy=GenerationType.IDENTITY) private Long id;
+ @com.fasterxml.jackson.annotation.JsonIgnore @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="owner_id",nullable=false) private User owner;
+ @ManyToOne(fetch=FetchType.EAGER) @JoinColumn(name="motor_id") private Motor motor;
+ private String sourceFile; private Integer totalRows; private Integer healthyCount; private Integer warningCount; private Integer criticalCount; private String overallStatus; private String modelName; private String trainingData; private LocalDateTime createdAt=LocalDateTime.now();
+ @Column(columnDefinition="LONGTEXT") private String resultsJson;
+ public User getOwner(){return owner;} public void setOwner(User v){owner=v;} public Long getId(){return id;} public Motor getMotor(){return motor;} public void setMotor(Motor v){motor=v;} public String getSourceFile(){return sourceFile;} public void setSourceFile(String v){sourceFile=v;} public Integer getTotalRows(){return totalRows;} public void setTotalRows(Integer v){totalRows=v;} public Integer getHealthyCount(){return healthyCount;} public void setHealthyCount(Integer v){healthyCount=v;} public Integer getWarningCount(){return warningCount;} public void setWarningCount(Integer v){warningCount=v;} public Integer getCriticalCount(){return criticalCount;} public void setCriticalCount(Integer v){criticalCount=v;} public String getOverallStatus(){return overallStatus;} public void setOverallStatus(String v){overallStatus=v;} public String getModelName(){return modelName;} public void setModelName(String v){modelName=v;} public String getTrainingData(){return trainingData;} public void setTrainingData(String v){trainingData=v;} public LocalDateTime getCreatedAt(){return createdAt;} public String getResultsJson(){return resultsJson;} public void setResultsJson(String v){resultsJson=v;}
+}

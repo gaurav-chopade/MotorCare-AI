@@ -1,0 +1,19 @@
+backend/target/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+.env
+.idea/
+.vscode/
+
+# Test caches
+.pytest_cache/
+
+# Runtime-trained Java ML model artifacts
+backend/data/models/
+data/models/
+.env
+.env.*
+!.env.example
+node_modules/

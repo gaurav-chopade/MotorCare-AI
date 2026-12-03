@@ -1,0 +1,12 @@
+package com.motorcare.controller;
+import com.motorcare.model.*; import com.motorcare.repository.*; import jakarta.validation.Valid; import org.springframework.http.*; import org.springframework.web.bind.annotation.*; import java.util.*;
+@RestController @RequestMapping("/api/motors") public class MotorController {
+ private final MotorRepository repo; private final UserRepository users; public MotorController(MotorRepository r,UserRepository u){repo=r;users=u;}
+ private User user(String email){return users.findByEmailIgnoreCase(email).orElseThrow(()->new NoSuchElementException("User not found"));}
+ private Motor owned(Long id,Long uid){return repo.findByIdAndOwner_Id(id,uid).orElseThrow(()->new NoSuchElementException("Motor not found"));}
+ @GetMapping public List<Motor> all(org.springframework.security.core.Authentication a){return repo.findAllByOwner_IdOrderByCreatedAtDesc(user(a.getName()).getId());}
+ @GetMapping("/{id}") public Motor one(@PathVariable Long id,org.springframework.security.core.Authentication a){return owned(id,user(a.getName()).getId());}
+ @PostMapping public ResponseEntity<?> create(@Valid @RequestBody Motor m,org.springframework.security.core.Authentication a){User u=user(a.getName());if(repo.findByMotorCodeIgnoreCaseAndOwner_Id(m.getMotorCode(),u.getId()).isPresent())return ResponseEntity.badRequest().body(Map.of("message","Motor code already exists in your workspace"));m.setOwner(u);return ResponseEntity.status(201).body(repo.save(m));}
+ @PutMapping("/{id}") public Motor update(@PathVariable Long id,@Valid @RequestBody Motor data,org.springframework.security.core.Authentication a){User u=user(a.getName());Motor m=owned(id,u.getId());repo.findByMotorCodeIgnoreCaseAndOwner_Id(data.getMotorCode(),u.getId()).filter(x->!x.getId().equals(id)).ifPresent(x->{throw new IllegalArgumentException("Motor code already exists in your workspace");});m.setName(data.getName());m.setMotorCode(data.getMotorCode());m.setLocation(data.getLocation());m.setManufacturer(data.getManufacturer());m.setModel(data.getModel());m.setRatedPowerKw(data.getRatedPowerKw());m.setRatedVoltageV(data.getRatedVoltageV());m.setRatedSpeedRpm(data.getRatedSpeedRpm());m.setStatus(data.getStatus());m.setInstallationDate(data.getInstallationDate());return repo.save(m);}
+ @DeleteMapping("/{id}") public ResponseEntity<?> delete(@PathVariable Long id,org.springframework.security.core.Authentication a){repo.delete(owned(id,user(a.getName()).getId()));return ResponseEntity.noContent().build();}
+}

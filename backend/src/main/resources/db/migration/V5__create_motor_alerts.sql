@@ -1,0 +1,20 @@
+CREATE TABLE motor_alerts (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    motor_id BIGINT NOT NULL,
+    owner_id BIGINT NOT NULL,
+    alert_type VARCHAR(32) NOT NULL,
+    severity VARCHAR(16) NOT NULL,
+    message VARCHAR(500) NOT NULL,
+    metric_name VARCHAR(32) NOT NULL,
+    measured_value DOUBLE NOT NULL,
+    threshold_value DOUBLE NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'OPEN',
+    created_at DATETIME(6) NOT NULL,
+    acknowledged_at DATETIME(6) NULL,
+    resolved_at DATETIME(6) NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT fk_motor_alert_motor FOREIGN KEY (motor_id) REFERENCES motors(id) ON DELETE CASCADE,
+    CONSTRAINT fk_motor_alert_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_motor_alert_owner_created (owner_id, created_at),
+    INDEX idx_motor_alert_motor_status (motor_id, status)
+) ENGINE=InnoDB;

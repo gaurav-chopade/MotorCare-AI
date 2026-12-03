@@ -1,0 +1,4 @@
+asset_id,timestamp,rul_hours,temperature_c,vibration_mm_s,current_a,voltage_v,speed_rpm,torque_nm
+MOTOR-001,2026-01-01T00:00:00Z,1200,52.1,1.8,5.2,415,1460,12.5
+MOTOR-001,2026-01-01T01:00:00Z,1199,52.4,1.9,5.2,414,1459,12.5
+MOTOR-002,2026-01-01T00:00:00Z,900,55.0,2.1,5.5,415,1458,12.8
