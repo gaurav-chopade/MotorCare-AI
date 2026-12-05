@@ -2,12 +2,12 @@ services:
   mysql:
     image: mysql:8.4
     environment:
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: motorcare
-      MYSQL_USER: motorcare
-      MYSQL_PASSWORD: motorcare123
+      MYSQL_USER: ${DB_USERNAME:-motorcare}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     ports:
-      - "3306:3306"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -19,11 +19,11 @@ services:
     build: ./backend
     environment:
       DB_URL: jdbc:mysql://mysql:3306/motorcare?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-      DB_USERNAME: motorcare
-      DB_PASSWORD: motorcare123
-      JWT_SECRET: "${JWT_SECRET:-MotorCareLocalDevelopmentSecretKey-ChangeBeforeDeploy-2026}"
+      DB_USERNAME: ${DB_USERNAME:-motorcare}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       ADMIN_EMAIL: "${ADMIN_EMAIL:-admin@motorcare.local}"
-      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-ChangeMe123!}"
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       MAIL_HOST: "${MAIL_HOST:-localhost}"
       MAIL_PORT: "${MAIL_PORT:-1025}"
       MAIL_USERNAME: "${MAIL_USERNAME:-}"
@@ -32,6 +32,7 @@ services:
       MAIL_SMTP_STARTTLS: "${MAIL_SMTP_STARTTLS:-false}"
       MAIL_FROM: "${MAIL_FROM:-no-reply@motorcare.local}"
       FRONTEND_URL: "${FRONTEND_URL:-http://localhost:5173}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}"
       MQTT_ENABLED: "${MQTT_ENABLED:-false}"
       MQTT_BROKER_URL: "${MQTT_BROKER_URL:-tcp://host.docker.internal:1883}"
       MQTT_USERNAME: "${MQTT_USERNAME:-}"
@@ -48,6 +49,8 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080/api}
     ports:
       - "5173:80"
     depends_on:

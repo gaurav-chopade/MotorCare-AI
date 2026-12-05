@@ -1,6 +1,7 @@
 package com.motorcare.service;
 
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.multipart.MultipartFile;
 import weka.classifiers.trees.RandomForest;
 import weka.classifiers.Evaluation;
@@ -27,6 +28,11 @@ public class JavaMlService {
     private volatile IsolationForestModel anomaly;
     private volatile String trainingSource = "synthetic demonstration baseline";
     private static final java.nio.file.Path MODEL_PATH=java.nio.file.Path.of("data/models/operational-java.model");
+    @Value("${motorcare.screen.temperature-c:80}") private double screenTemperatureC = 80;
+    @Value("${motorcare.screen.vibration-mm-s:4.5}") private double screenVibrationMmS = 4.5;
+    @Value("${motorcare.screen.current-a:8}") private double screenCurrentA = 8;
+    @Value("${motorcare.screen.speed-rpm-min:1380}") private double screenSpeedRpmMin = 1380;
+    @Value("${motorcare.screen.torque-nm:18}") private double screenTorqueNm = 18;
 
     public JavaMlService() {
         ArrayList<Attribute> attrs = new ArrayList<>();
@@ -67,7 +73,7 @@ public class JavaMlService {
         if(labels.size()<2 || labels.stream().anyMatch(String::isBlank)) throw new IllegalArgumentException("CSV must contain a label column with at least two classes");for(String label:labels){long count=rows.stream().filter(r->label.equals(r.getOrDefault("label","").trim().toUpperCase(Locale.ROOT))).count();if(count<5)throw new IllegalArgumentException("Each class must contain at least five labelled rows for 5-fold evaluation: "+label);}
         ArrayList<Attribute> attrs=new ArrayList<>(); for(String f:FEATURES)attrs.add(new Attribute(f)); attrs.add(new Attribute("label",new ArrayList<>(labels)));
         Instances data=new Instances("motorcare-labelled",attrs,rows.size()); data.setClassIndex(FEATURES.size());
-        for(int ri=0;ri<rows.size();ri++){Map<String,String> row=rows.get(ri);double[] vals=new double[FEATURES.size()+1];for(int j=0;j<FEATURES.size();j++){String v=row.get(FEATURES.get(j));try{vals[j]=Double.parseDouble(v);}catch(Exception e){throw new IllegalArgumentException("Invalid feature value at CSV row "+(ri+2)+": "+FEATURES.get(j));}}vals[FEATURES.size()]=labels.indexOf(row.get("label").trim().toUpperCase(Locale.ROOT));data.add(new DenseInstance(1,vals));}
+        for(int ri=0;ri<rows.size();ri++){Map<String,String> row=rows.get(ri);double[] vals=new double[FEATURES.size()+1];for(int j=0;j<FEATURES.size();j++){String v=row.get(FEATURES.get(j));try{vals[j]=Double.parseDouble(v);if(!Double.isFinite(vals[j]))throw new NumberFormatException();}catch(Exception e){throw new IllegalArgumentException("Invalid feature value at CSV row "+(ri+2)+": "+FEATURES.get(j));}}vals[FEATURES.size()]=labels.indexOf(row.get("label").trim().toUpperCase(Locale.ROOT));data.add(new DenseInstance(1,vals));}
         RandomForest cvModel=new RandomForest();cvModel.setNumIterations(300);cvModel.setSeed(42);Evaluation evaluation=new Evaluation(data);evaluation.crossValidateModel(cvModel,data,5,new Random(42));RandomForest rf=new RandomForest();rf.setNumIterations(300);rf.setSeed(42);rf.buildClassifier(data);classifier=rf;classes=List.copyOf(labels);Map<String,Object> report=new LinkedHashMap<>();double[][] confusion=evaluation.confusionMatrix();for(int i=0;i<labels.size();i++)report.put(labels.get(i),Map.of("precision",evaluation.precision(i),"recall",evaluation.recall(i),"f1Score",evaluation.fMeasure(i),"support",(int)Arrays.stream(confusion[i]).sum()));
         double[][] x=new double[data.numInstances()][FEATURES.size()];for(int i=0;i<x.length;i++)for(int j=0;j<FEATURES.size();j++)x[i][j]=data.instance(i).value(j);
         IsolationForestModel iso=new IsolationForestModel(100,256,.08,42);iso.fit(x);anomaly=iso;trainingSource="user-labelled operational CSV dataset";persistModels();
@@ -97,10 +103,10 @@ public class JavaMlService {
             Map<String,String> row=rows.get(idx); double[] x=new double[FEATURES.size()]; boolean any=false;
             for(int j=0;j<FEATURES.size();j++) { String raw=row.get(FEATURES.get(j)); if(raw!=null&&!raw.isBlank()) { x[j]=Double.parseDouble(raw.trim()); if(!Double.isFinite(x[j])) throw new IllegalArgumentException("Sensor values must be finite (row "+(idx+2)+")"); any=true; } else x[j]=Double.NaN; }
             if(!any) throw new IllegalArgumentException("Each row must contain at least one numeric sensor reading (row "+(idx+2)+")");
-            // Median-like fallback for sparse rows, derived from this row's available channels only is unsafe;
-            // use training-domain neutral defaults and report the input as partially missing.
-            double[] defaults={52,1.8,5.2,415,1460,12.5};
-            for(int j=0;j<x.length;j++) if(Double.isNaN(x[j])) x[j]=defaults[j];
+            List<String> missing= new ArrayList<>();
+            for(int j=0;j<x.length;j++) if(Double.isNaN(x[j])) missing.add(FEATURES.get(j));
+            if(!missing.isEmpty()) throw new IllegalArgumentException(
+                    "Missing sensor values at CSV row "+(idx+2)+": "+String.join(", ",missing));
             Instance inst=new DenseInstance(1.0, Arrays.copyOf(x,x.length+1)); inst.setDataset(header);
             double[] probs=classifier.distributionForInstance(inst); int best=0; for(int j=1;j<probs.length;j++)if(probs[j]>probs[best])best=j;
             String label=classes.get(best); double anomalyScore=anomaly.score(x); boolean outlier=anomalyScore>anomaly.threshold;
@@ -111,7 +117,7 @@ public class JavaMlService {
             Map<String,Object> result=new LinkedHashMap<>(); result.put("rowNumber",idx+1); result.put("motorId",row.getOrDefault("motor_id","UNSPECIFIED")); result.put("predictedPattern",label); result.put("status",status); result.put("modelConfidence",Math.round(probs[best]*10000.0)/100.0); result.put("anomalyDetected",outlier); result.put("anomalyScore",Math.round(anomalyScore*10000.0)/10000.0); result.put("screeningFlags",flags); result.put("readings",readings); results.add(result);
         }
         Map<String,Object> summary=Map.of("HEALTHY",counts[0],"WARNING",counts[1],"CRITICAL",counts[2]);
-        Map<String,Object> modelInfo=new LinkedHashMap<>(); modelInfo.put("classifier","Java Weka Random Forest"); modelInfo.put("anomalyDetector","Java Isolation Forest"); modelInfo.put("trainingData",trainingSource); modelInfo.put("warning","Research/educational output only. Validate using representative labelled motor data before operational use."); modelInfo.put("screeningLimits",Map.of("temperature_c",80,"vibration_mm_s",4.5,"current_a",8,"speed_rpm_min",1380,"torque_nm",18)); modelInfo.put("explanationNote","Screening flags are configurable review prompts, not fault diagnoses or universal standards.");
+        Map<String,Object> modelInfo=new LinkedHashMap<>(); modelInfo.put("classifier","Java Weka Random Forest"); modelInfo.put("anomalyDetector","Java Isolation Forest"); modelInfo.put("trainingData",trainingSource); modelInfo.put("warning","Research/educational output only. Validate using representative labelled motor data before operational use."); modelInfo.put("screeningLimits",Map.of("temperature_c",screenTemperatureC,"vibration_mm_s",screenVibrationMmS,"current_a",screenCurrentA,"speed_rpm_min",screenSpeedRpmMin,"torque_nm",screenTorqueNm)); modelInfo.put("explanationNote","Screening flags are configurable review prompts, not fault diagnoses or universal standards.");
         Map<String,Object> response=new LinkedHashMap<>(); response.put("filename",file.getOriginalFilename()); response.put("totalRows",results.size()); response.put("summary",summary); response.put("results",results); response.put("modelInfo",modelInfo); return response;
     }
 
@@ -125,7 +131,7 @@ public class JavaMlService {
         }
     }
     private List<String> parseLine(String line){List<String> out=new ArrayList<>();StringBuilder b=new StringBuilder();boolean quoted=false;for(int i=0;i<line.length();i++){char c=line.charAt(i);if(c=='"'){if(quoted&&i+1<line.length()&&line.charAt(i+1)=='"'){b.append('"');i++;}else quoted=!quoted;}else if(c==','&&!quoted){out.add(b.toString());b.setLength(0);}else b.append(c);}out.add(b.toString());return out;}
-    private List<Map<String,Object>> screen(double[] x){List<Map<String,Object>> f=new ArrayList<>();String[] names={"temperature_c","vibration_mm_s","current_a","voltage_v","speed_rpm","torque_nm"};String[] msgs={"Temperature at or above 80 °C","Vibration at or above 4.5 mm/s","Current at or above 8 A","","Speed below 1380 RPM","Torque at or above 18 Nm"};double[] limits={80,4.5,8,0,1380,18};for(int i:new int[]{0,1,2,4,5})if((i==4&&x[i]<limits[i])||(i!=4&&x[i]>=limits[i]))f.add(Map.of("sensor",names[i],"value",x[i],"message",msgs[i]));return f;}
+    private List<Map<String,Object>> screen(double[] x){List<Map<String,Object>> f=new ArrayList<>();String[] names={"temperature_c","vibration_mm_s","current_a","voltage_v","speed_rpm","torque_nm"};double[] limits={screenTemperatureC,screenVibrationMmS,screenCurrentA,0,screenSpeedRpmMin,screenTorqueNm};String[] msgs={"Temperature at or above "+screenTemperatureC+" °C","Vibration at or above "+screenVibrationMmS+" mm/s","Current at or above "+screenCurrentA+" A","","Speed below "+screenSpeedRpmMin+" RPM","Torque at or above "+screenTorqueNm+" Nm"};for(int i:new int[]{0,1,2,4,5})if((i==4&&x[i]<limits[i])||(i!=4&&x[i]>=limits[i]))f.add(Map.of("sensor",names[i],"value",x[i],"message",msgs[i]));return f;}
 
     /** Small Isolation Forest implementation using random axis-aligned splits. */
     static final class IsolationForestModel implements java.io.Serializable {

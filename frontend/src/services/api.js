@@ -19,8 +19,8 @@ export const createMaintenance=async(data)=> (await api.post('/maintenance',data
 export const updateTaskStatus=async(id,status)=> (await api.patch(`/maintenance/${id}/status`,{status})).data;
 export const deleteTask=async(id)=>api.delete(`/maintenance/${id}`);
 
-export const trainCwru=async(files,labels)=>{const fd=new FormData();files.forEach(f=>fd.append('files',f));fd.append('labels',JSON.stringify(labels.split(',').map(x=>x.trim()).filter(Boolean)));return (await api.post('/cwru/train',fd)).data;};
-export const predictCwru=async(file)=>{const fd=new FormData();fd.append('file',file);return (await api.post('/cwru/predict',fd)).data;};
+export const trainCwru=async(files,labels)=>{const fd=new FormData();files.forEach(f=>fd.append('files',f));fd.append('labels',JSON.stringify(labels.split(',').map(x=>x.trim()).filter(Boolean)));return (await api.post('/ml/cwru/train',fd)).data;};
+export const predictCwru=async(file)=>{const fd=new FormData();fd.append('file',file);return (await api.post('/ml/cwru/predict',fd)).data;};
 
 export const changePassword=async(data)=> (await api.post('/auth/change-password',data)).data;
 export const downloadAnalysesCsv=async()=>{const r=await api.get('/analyses/export.csv',{responseType:'blob'});const u=URL.createObjectURL(r.data);const a=document.createElement('a');a.href=u;a.download='motorcare-analyses.csv';a.click();URL.revokeObjectURL(u);};
@@ -52,10 +52,10 @@ export const acknowledgeMotorAlert=async(id)=>api.patch(`/motor-alerts/${id}/ack
 export const getPredictiveInsights=async()=> (await api.get('/telemetry/predictive-insights')).data;
 export const createMaintenanceSuggestion=async(motorId)=> (await api.post(`/telemetry/motors/${motorId}/maintenance-suggestion`)).data;
 
-export const trainRul=async(file)=>{const fd=new FormData();fd.append("file",file);return (await api.post("/rul/train",fd)).data;};
+export const trainRul=async(file)=>{const fd=new FormData();fd.append("file",file);return (await api.post("/ml/rul/train",fd)).data;};
 
 // Phase 15: supervised RUL research predictions (requires a separately trained run-to-failure model).
-export const predictRul=async(file)=>{const fd=new FormData();fd.append("file",file);return (await api.post("/rul/predict",fd)).data;};
+export const predictRul=async(file)=>{const fd=new FormData();fd.append("file",file);return (await api.post("/ml/rul/predict",fd)).data;};
 
 // Phase 17: Java model registry and model-management workflows.
 export const getModelVersions=async()=> (await api.get('/ml/models')).data;

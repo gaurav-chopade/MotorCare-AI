@@ -249,10 +249,14 @@ spring.datasource.password=${DB_PASSWORD}
 spring.flyway.enabled=true
 ```
 
-Set the database password in PowerShell:
+Set the database and application secrets in PowerShell. Use a unique JWT secret of at least 32 bytes and a strong administrator password:
 
 ```powershell
+$env:DB_USERNAME="motorcare"
 $env:DB_PASSWORD="YOUR_SECURE_PASSWORD"
+$env:ADMIN_EMAIL="admin@motorcare.local"
+$env:ADMIN_PASSWORD="YOUR_SECURE_ADMIN_PASSWORD"
+$env:JWT_SECRET="YOUR_RANDOM_SECRET_AT_LEAST_32_BYTES_LONG"
 ```
 
 Do not upload passwords or secret keys to GitHub.
@@ -498,7 +502,7 @@ npm run build
 
 ## 👨‍💻 Developer
 
-**Gaurav Gajanan Chopade**
+**Gaurav Chopade**
 
 Java Full Stack Developer | CDAC PGCP-AC
 

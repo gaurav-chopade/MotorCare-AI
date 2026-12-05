@@ -13,7 +13,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/predictions")
-@CrossOrigin(origins = "*")
 public class PredictionController {
     private final JavaMlService ml;
     private final MotorRepository motors;

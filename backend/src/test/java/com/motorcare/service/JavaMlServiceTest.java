@@ -24,4 +24,13 @@ class JavaMlServiceTest {
         MockMultipartFile file = new MockMultipartFile("file", "bad.csv", "text/csv", "temperature_c,vibration_mm_s\n50,1.2\n".getBytes(StandardCharsets.UTF_8));
         assertThrows(IllegalArgumentException.class, () -> service.analyze(file));
     }
+
+    @Test void rejectsPartiallyMissingSensorValuesInsteadOfInventingReadings() {
+        JavaMlService service = new JavaMlService();
+        String csv = "temperature_c,vibration_mm_s,current_a,voltage_v,speed_rpm,torque_nm\n" +
+                "51,1.7,,415,1462,12.2\n";
+        MockMultipartFile file = new MockMultipartFile("file", "incomplete.csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8));
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> service.analyze(file));
+        assertTrue(error.getMessage().contains("current_a"));
+    }
 }
