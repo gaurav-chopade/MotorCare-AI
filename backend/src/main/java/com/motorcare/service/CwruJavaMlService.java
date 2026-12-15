@@ -41,10 +41,10 @@ public class CwruJavaMlService {
         for(String c:unique){List<Integer> gs=new ArrayList<>();for(int i=0;i<labels.size();i++)if(labels.get(i).equals(c))gs.add(i);if(gs.size()<2)throw new IllegalArgumentException("Each fault class needs at least two separate MAT files for file-level holdout");Collections.shuffle(gs,rnd);int cut=Math.max(1,(int)Math.round(gs.size()*.25));testGroups.addAll(gs.subList(0,cut));trainGroups.addAll(gs.subList(cut,gs.size()));}
         ArrayList<Attribute> attrs=new ArrayList<>(); for(String f:FEATURES)attrs.add(new Attribute(f));attrs.add(new Attribute("class",new ArrayList<>(unique))); Instances train=new Instances("cwru-train",attrs,x.size());train.setClassIndex(FEATURES.size());Instances test=new Instances("cwru-test",attrs,0);test.setClassIndex(FEATURES.size());
         for(int i=0;i<x.size();i++){double[] v=Arrays.copyOf(x.get(i),FEATURES.size()+1);v[FEATURES.size()]=new ArrayList<>(unique).indexOf(y.get(i));Instance in=new DenseInstance(1,v);if(trainGroups.contains(group.get(i)))train.add(in);else if(testGroups.contains(group.get(i)))test.add(in);}
-        RandomForest rf=new RandomForest();rf.setNumIterations(350);rf.setSeed(42);rf.buildClassifier(train);this.model=rf;this.classes=List.copyOf(unique);
+        RandomForest rf=new RandomForest();rf.setNumIterations(350);rf.setSeed(42);rf.buildClassifier(train);List<String> trainedClasses=List.copyOf(unique);
         int correct=0;int[][] cm=new int[unique.size()][unique.size()];for(Instance in:test){double pred=rf.classifyInstance(in);int a=(int)in.classValue(),b=(int)pred;if(a==b)correct++;cm[a][b]++;}
-        double accuracy=test.numInstances()==0?0:(double)correct/test.numInstances();metadata=Map.of("classes",classes,"files",used,"windowSize",WINDOW,"featureNames",FEATURES,"fileLevelHoldoutAccuracy",accuracy,"trainingWindows",train.numInstances(),"testWindows",test.numInstances());
-        try{java.nio.file.Files.createDirectories(MODEL_PATH.getParent());try(java.io.ObjectOutputStream out=new java.io.ObjectOutputStream(java.nio.file.Files.newOutputStream(MODEL_PATH))){out.writeObject(new Object[]{model,classes,metadata});}}catch(Exception e){throw new IllegalStateException("Could not persist CWRU model",e);}
+        double accuracy=test.numInstances()==0?0:(double)correct/test.numInstances();double precision=0,recall=0,f1=0;for(int c=0;c<unique.size();c++){int tp=cm[c][c],fp=0,fn=0;for(int k=0;k<unique.size();k++){if(k!=c){fp+=cm[k][c];fn+=cm[c][k];}}double classPrecision=tp+fp==0?0:(double)tp/(tp+fp),classRecall=tp+fn==0?0:(double)tp/(tp+fn);precision+=classPrecision;recall+=classRecall;f1+=classPrecision+classRecall==0?0:2*classPrecision*classRecall/(classPrecision+classRecall);}precision/=unique.size();recall/=unique.size();f1/=unique.size();Map<String,Object> trainedMetadata=Map.ofEntries(Map.entry("classes",trainedClasses),Map.entry("files",used),Map.entry("windowSize",WINDOW),Map.entry("featureNames",FEATURES),Map.entry("splitMethod","file-level holdout, stratified by class, seed 42"),Map.entry("fileLevelHoldoutAccuracy",accuracy),Map.entry("macroPrecision",precision),Map.entry("macroRecall",recall),Map.entry("macroF1",f1),Map.entry("confusionMatrix",cm),Map.entry("trainingWindows",train.numInstances()),Map.entry("testWindows",test.numInstances()));
+        try{java.nio.file.Files.createDirectories(MODEL_PATH.getParent());try(java.io.ObjectOutputStream out=new java.io.ObjectOutputStream(java.nio.file.Files.newOutputStream(MODEL_PATH))){out.writeObject(new Object[]{rf,trainedClasses,trainedMetadata});}}catch(Exception e){throw new IllegalStateException("Could not persist CWRU model",e);}this.model=rf;this.classes=trainedClasses;this.metadata=trainedMetadata;
         return Map.ofEntries(
             Map.entry("status", "trained"),
             Map.entry("model", "Java Weka Random Forest CWRU bearing classifier"),
@@ -55,6 +55,9 @@ public class CwruJavaMlService {
             Map.entry("testWindows", test.numInstances()),
             Map.entry("classes", classes),
             Map.entry("fileLevelHoldoutAccuracy", accuracy),
+            Map.entry("macroPrecision", precision),
+            Map.entry("macroRecall", recall),
+            Map.entry("macroF1", f1),
             Map.entry("confusionMatrix", cm),
             Map.entry("evaluationNote", "File-level holdout reduces leakage between windows from the same source file. Research output only.")
         );

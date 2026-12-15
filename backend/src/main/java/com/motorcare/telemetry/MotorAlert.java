@@ -31,7 +31,7 @@ public class MotorAlert {
     }
     public void acknowledge(){ if("OPEN".equals(status)){status="ACKNOWLEDGED"; acknowledgedAt=LocalDateTime.now();} }
     public void resolve(){ if(!"RESOLVED".equals(status)){status="RESOLVED";resolvedAt=LocalDateTime.now();} }
-    public Long getId(){return id;} public Long getMotorId(){return motor.getId();}
+    public Long getId(){return id;} public User getOwner(){return owner;} public Long getOwnerId(){return owner.getId();} public Long getMotorId(){return motor.getId();}
     public String getMotorCode(){return motor.getMotorCode();} public String getMotorName(){return motor.getName();}
     public String getAlertType(){return alertType;} public String getSeverity(){return severity;} public String getMessage(){return message;}
     public String getMetricName(){return metricName;} public Double getMeasuredValue(){return measuredValue;} public Double getThresholdValue(){return thresholdValue;}

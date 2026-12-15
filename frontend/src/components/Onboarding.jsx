@@ -1,0 +1,11 @@
+import React, { useState } from 'react';
+import { ArrowLeft, ArrowRight, X } from 'lucide-react';
+
+const steps=[
+ {title:'Welcome to MotorCare AI',body:'Keep motor records, condition screening, telemetry and maintenance planning together in one workspace.',page:'Overview'},
+ {title:'Start with your motor fleet',body:'Register each motor with a distinct code and its nameplate details. This connects later readings and maintenance work to the correct asset.',page:'Motor Inventory'},
+ {title:'Run Java based condition analysis',body:'Upload a supported sensor CSV to run the project’s Java machine learning pipeline. Review screening flags and save the analysis for later.',page:'AI Analysis'},
+ {title:'Follow recorded telemetry',body:'Live Monitor displays saved backend telemetry and authenticated stream updates. It does not imply a physical sensor is connected.',page:'Live Monitor'},
+ {title:'Plan and review maintenance',body:'Use the maintenance calendar to review due work, update task status and keep a record of service planning.',page:'Maintenance'},
+];
+export default function Onboarding({onClose,onNavigate}){const [step,setStep]=useState(0);const current=steps[step];return <div className="onboarding-backdrop"><section className="onboarding-card" role="dialog" aria-modal="true" aria-labelledby="onboarding-title"><button className="onboarding-close" type="button" aria-label="Close walkthrough" onClick={onClose}><X size={18}/></button><div className="onboarding-mark">{step+1}<small> / {steps.length}</small></div><div className="eyebrow">MOTORCARE AI QUICK TOUR</div><h2 id="onboarding-title">{current.title}</h2><p>{current.body}</p><div className="onboarding-progress">{steps.map((_,i)=><i key={i} className={i<=step?'active':''}/>)}</div><div className="onboarding-actions"><button className="text-btn" type="button" onClick={onClose}>Skip tour</button><div>{step>0&&<button className="secondary" type="button" onClick={()=>setStep(step-1)}><ArrowLeft size={15}/> Back</button>}<button className="primary" type="button" onClick={()=>{if(step===steps.length-1){onNavigate(current.page);onClose()}else setStep(step+1)}}>{step===steps.length-1?'Finish tour':'Next'} <ArrowRight size={15}/></button></div></div></section></div>}

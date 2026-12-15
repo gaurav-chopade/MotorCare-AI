@@ -12,6 +12,8 @@ import java.util.Comparator;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -27,8 +29,11 @@ public class TelemetryController {
     private final UserRepository users;
     private final MotorConditionService conditions;
     private final MaintenanceRepository maintenance;
-    public TelemetryController(TelemetryRepository telemetry, MotorRepository motors, UserRepository users, MotorConditionService conditions, MaintenanceRepository maintenance) {
-        this.telemetry=telemetry; this.motors=motors; this.users=users; this.conditions=conditions; this.maintenance=maintenance;
+    private final MotorModelSignalRepository modelSignals;
+    private final TelemetryStreamService streams;
+    private final MotorAlertRepository alerts;
+    public TelemetryController(TelemetryRepository telemetry, MotorRepository motors, UserRepository users, MotorConditionService conditions, MaintenanceRepository maintenance, MotorModelSignalRepository modelSignals, TelemetryStreamService streams, MotorAlertRepository alerts) {
+        this.telemetry=telemetry; this.motors=motors; this.users=users; this.conditions=conditions; this.maintenance=maintenance; this.modelSignals=modelSignals; this.streams=streams; this.alerts=alerts;
     }
     public record ReadingRequest(@NotNull Long motorId,
         @NotNull @DecimalMin("-50.0") @DecimalMax("250.0") Double temperatureC,
@@ -50,6 +55,7 @@ public class TelemetryController {
         MotorTelemetry saved=telemetry.save(new MotorTelemetry(motor, body.temperatureC(), body.vibrationMmS(),
             body.currentA(), body.speedRpm(), body.voltageV(), at, "REST"));
         conditions.evaluateAndAlert(motor, owner, saved);
+        streams.publishTelemetry(saved);
         return saved;
     }
 
@@ -109,6 +115,17 @@ public class TelemetryController {
     private static Double round(double value){return Math.round(value*100.0)/100.0;}
 
     public record ModelSignalsRequest(@DecimalMin("0.0") @DecimalMax("1.0") Double anomalyScore, @DecimalMin("0.0") Double rulHours) {}
+
+    public record ModelSignalView(Double anomalyScore, Double rulHours, String rulUnit, LocalDateTime recordedAt, String modelStatus) {}
+
+    @GetMapping("/motors/{motorId}/model-signals")
+    public List<ModelSignalView> modelSignals(@PathVariable Long motorId, Authentication auth) {
+        User owner=users.findByEmailIgnoreCase(auth.getName()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if (motors.findByIdAndOwner_Id(motorId, owner.getId()).isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Motor not found");
+        return modelSignals.findTop50ByMotor_IdAndOwner_IdOrderByRecordedAtDesc(motorId, owner.getId()).stream()
+            .map(s -> new ModelSignalView(s.getAnomalyScore(), s.getRulHours(), s.getRulHours()==null?null:"hours", s.getRecordedAt(), s.getRulHours()==null?"ANOMALY_ONLY":"SAVED_RUL_SIGNAL"))
+            .toList();
+    }
     @PostMapping("/motors/{motorId}/model-signals")
     public org.springframework.http.ResponseEntity<Void> modelSignals(@PathVariable Long motorId, @Valid @RequestBody ModelSignalsRequest body, Authentication auth) {
         User owner=users.findByEmailIgnoreCase(auth.getName()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
@@ -122,5 +139,29 @@ public class TelemetryController {
     public MotorConditionService.HealthSummary healthSummary(Authentication auth) {
         User owner=users.findByEmailIgnoreCase(auth.getName()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         return conditions.summary(owner);
+    }
+
+    public record HealthSummaryPage(List<MotorConditionService.HealthView> content, int page, int size,
+            long totalElements, int totalPages, boolean first, boolean last, long openAlerts) {}
+
+    @GetMapping("/health-summary/page")
+    public HealthSummaryPage healthSummaryPage(@RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="20") int size, @RequestParam(defaultValue="createdAt") String sort,
+            @RequestParam(defaultValue="desc") String direction, @RequestParam(required=false) String q,
+            @RequestParam(required=false) String status, @RequestParam(required=false) LocalDate from,
+            @RequestParam(required=false) LocalDate to, Authentication auth) {
+        User owner=users.findByEmailIgnoreCase(auth.getName()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if(page<0||page>100_000||size<1||size>100) throw new IllegalArgumentException("page must be non-negative and size must be between 1 and 100");
+        if(from!=null&&to!=null&&from.isAfter(to)) throw new IllegalArgumentException("from must be on or before to");
+        if(!java.util.Set.of("createdAt","name","motorCode","status").contains(sort)) throw new IllegalArgumentException("Unsupported motor sort field");
+        Sort.Direction order=direction.equalsIgnoreCase("asc")?Sort.Direction.ASC:direction.equalsIgnoreCase("desc")?Sort.Direction.DESC:null;
+        if(order==null) throw new IllegalArgumentException("direction must be asc or desc");
+        String state=status==null||status.isBlank()?null:status.trim().toUpperCase(java.util.Locale.ROOT);
+        if(state!=null&&!java.util.Set.of("ACTIVE","INACTIVE","MAINTENANCE","WARNING","CRITICAL").contains(state)) throw new IllegalArgumentException("Unsupported motor status");
+        String query=q==null||q.isBlank()?null:q.trim(); if(query!=null&&query.length()>100) throw new IllegalArgumentException("q cannot exceed 100 characters");
+        LocalDateTime start=from==null?null:from.atStartOfDay(),end=to==null?null:to.plusDays(1).atStartOfDay().minusNanos(1);
+        Page<Motor> rows=motors.findOwnedFiltered(owner.getId(),state,start,end,query,PageRequest.of(page,size,Sort.by(order,sort)));
+        List<MotorConditionService.HealthView> content=rows.getContent().stream().map(conditions::healthFor).toList();
+        return new HealthSummaryPage(content,rows.getNumber(),rows.getSize(),rows.getTotalElements(),rows.getTotalPages(),rows.isFirst(),rows.isLast(),alerts.countByOwner_IdAndStatusIn(owner.getId(),List.of("OPEN","ACKNOWLEDGED")));
     }
 }
