@@ -13,8 +13,9 @@ import java.util.Set;
 public class NotificationService {
     private final MaintenanceRepository tasks;
     private final NotificationRepository notifications;
-    public NotificationService(MaintenanceRepository tasks, NotificationRepository notifications) {
-        this.tasks = tasks; this.notifications = notifications;
+    private final NotificationPreferenceRepository preferences;
+    public NotificationService(MaintenanceRepository tasks, NotificationRepository notifications, NotificationPreferenceRepository preferences) {
+        this.tasks = tasks; this.notifications = notifications; this.preferences = preferences;
     }
 
     // Runs every morning in India time. Notifications are generated once per task/type/due-date.
@@ -43,8 +44,20 @@ public class NotificationService {
     }
 
     private void createIfMissing(Maintenance task, String type, String message) {
+        if (!preferences.findByOwner_Id(task.getOwner().getId()).map(NotificationPreference::isMaintenanceRemindersEnabled).orElse(true)) return;
         if (task.getDueDate() != null && !notifications.existsByTask_IdAndNotificationTypeAndDueDate(task.getId(), type, task.getDueDate())) {
             notifications.save(new Notification(task.getOwner(), task, type, message, task.getDueDate()));
         }
+    }
+
+    @Transactional
+    public void createAlertNotification(com.motorcare.telemetry.MotorAlert alert) {
+        NotificationPreference preference = preferences.findByOwner_Id(alert.getOwnerId()).orElse(null);
+        boolean enabled = "CRITICAL".equals(alert.getSeverity())
+                ? preference == null || preference.isCriticalAlertsEnabled()
+                : preference == null || preference.isWarningAlertsEnabled();
+        if (!enabled || notifications.existsByAlert_Id(alert.getId())) return;
+        String type = "CRITICAL".equals(alert.getSeverity()) ? "CRITICAL_ALERT" : "WARNING_ALERT";
+        notifications.save(new Notification(alert.getOwner(), alert, type, alert.getMessage()));
     }
 }

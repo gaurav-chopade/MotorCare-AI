@@ -10,7 +10,7 @@ import java.util.*;
 
 @Service
 public class MotorConditionService {
-    private final TelemetryRepository telemetry; private final MotorRepository motors; private final MotorAlertRepository alerts; private final com.motorcare.repository.MaintenanceRepository maintenance; private final MotorModelSignalRepository modelSignals;
+    private final TelemetryRepository telemetry; private final MotorRepository motors; private final MotorAlertRepository alerts; private final com.motorcare.repository.MaintenanceRepository maintenance; private final MotorModelSignalRepository modelSignals; private final com.motorcare.notification.NotificationService notifications; private final TelemetryStreamService streams;
     @Value("${motorcare.thresholds.temperature-warning:80}") private double tempWarning;
     @Value("${motorcare.thresholds.temperature-critical:90}") private double tempCritical;
     @Value("${motorcare.thresholds.vibration-warning:4.5}") private double vibrationWarning;
@@ -21,7 +21,7 @@ public class MotorConditionService {
     @Value("${motorcare.alerts.anomaly-critical:0.80}") private double anomalyCritical;
     @Value("${motorcare.alerts.rul-warning-hours:168}") private double rulWarningHours;
     @Value("${motorcare.alerts.rul-critical-hours:48}") private double rulCriticalHours;
-    public MotorConditionService(TelemetryRepository telemetry,MotorRepository motors,MotorAlertRepository alerts,com.motorcare.repository.MaintenanceRepository maintenance,MotorModelSignalRepository modelSignals){this.telemetry=telemetry;this.motors=motors;this.alerts=alerts;this.maintenance=maintenance;this.modelSignals=modelSignals;}
+    public MotorConditionService(TelemetryRepository telemetry,MotorRepository motors,MotorAlertRepository alerts,com.motorcare.repository.MaintenanceRepository maintenance,MotorModelSignalRepository modelSignals,com.motorcare.notification.NotificationService notifications,TelemetryStreamService streams){this.telemetry=telemetry;this.motors=motors;this.alerts=alerts;this.maintenance=maintenance;this.modelSignals=modelSignals;this.notifications=notifications;this.streams=streams;}
 
     public record HealthView(Long motorId,String motorCode,String motorName,Integer healthScore,String condition,
         Double temperatureC,Double vibrationMmS,Double currentA,Double ratedCurrentA,java.time.LocalDateTime recordedAt,List<String> reasons){}
@@ -32,7 +32,7 @@ public class MotorConditionService {
         List<HealthView> views=motors.findAllByOwner_IdOrderByCreatedAtDesc(owner.getId()).stream().map(m->healthFor(m)).toList();
         return new HealthSummary(views,views.stream().filter(v->"HEALTHY".equals(v.condition())).count(),views.stream().filter(v->"WARNING".equals(v.condition())).count(),views.stream().filter(v->"CRITICAL".equals(v.condition())).count(),alerts.countByOwner_IdAndStatusIn(owner.getId(),List.of("OPEN","ACKNOWLEDGED")));
     }
-    private HealthView healthFor(Motor motor){
+    public HealthView healthFor(Motor motor){
         var rows=telemetry.findByMotor_IdAndMotor_Owner_IdOrderByRecordedAtDesc(motor.getId(),motor.getOwner().getId(),org.springframework.data.domain.PageRequest.of(0,1));
         if(rows.isEmpty()) return new HealthView(motor.getId(),motor.getMotorCode(),motor.getName(),null,"NO_DATA",null,null,null,null,null,List.of("No telemetry received yet"));
         MotorTelemetry r=rows.get(0); Evaluation e=evaluate(motor,r);
@@ -79,11 +79,11 @@ public class MotorConditionService {
         var active = alerts.findTopByMotor_IdAndAlertTypeAndStatusInOrderByCreatedAtDesc(motor.getId(), type, List.of("OPEN", "ACKNOWLEDGED"));
         if (active.isPresent()) {
             MotorAlert current = active.get();
-            if (!current.getSeverity().equals(severity)) { current.resolve(); alerts.save(current); alerts.save(new MotorAlert(motor, owner, type, severity, message, type, value, threshold)); }
-        } else alerts.save(new MotorAlert(motor, owner, type, severity, message, type, value, threshold));
+            if (!current.getSeverity().equals(severity)) { current.resolve(); saveAlertStatus(current); saveNewAlert(new MotorAlert(motor, owner, type, severity, message, type, value, threshold)); }
+        } else saveNewAlert(new MotorAlert(motor, owner, type, severity, message, type, value, threshold));
     }
     private void resolveModelAlert(Motor motor, String type) {
-        alerts.findTopByMotor_IdAndAlertTypeAndStatusInOrderByCreatedAtDesc(motor.getId(), type, List.of("OPEN", "ACKNOWLEDGED")).ifPresent(a -> { a.resolve(); alerts.save(a); });
+        alerts.findTopByMotor_IdAndAlertTypeAndStatusInOrderByCreatedAtDesc(motor.getId(), type, List.of("OPEN", "ACKNOWLEDGED")).ifPresent(a -> { a.resolve(); saveAlertStatus(a); });
     }
     private void createAutomaticWorkOrder(Motor motor, User owner, boolean critical) {
         boolean exists = maintenance.findByOwner_IdOrderByDueDateAsc(owner.getId()).stream()
@@ -106,10 +106,23 @@ public class MotorConditionService {
             anyCritical |= critical; anyWarning |= warning;
             var active=alerts.findTopByMotor_IdAndAlertTypeAndStatusInOrderByCreatedAtDesc(motor.getId(),type,List.of("OPEN","ACKNOWLEDGED"));
             if(critical||warning){String severity=critical?"CRITICAL":"WARNING";String message=type+" reading is "+v[0]+"; configured "+severity.toLowerCase()+" threshold is "+(critical?v[2]:v[1])+".";
-                if(active.isPresent()){MotorAlert a=active.get();if(!a.getSeverity().equals(severity)){a.resolve();alerts.save(a);alerts.save(new MotorAlert(motor,owner,type,severity,message,type,v[0],critical?v[2]:v[1]));}}
-                else alerts.save(new MotorAlert(motor,owner,type,severity,message,type,v[0],critical?v[2]:v[1]));
-            } else active.ifPresent(a->{a.resolve();alerts.save(a);});
+                if(active.isPresent()){MotorAlert a=active.get();if(!a.getSeverity().equals(severity)){a.resolve();saveAlertStatus(a);saveNewAlert(new MotorAlert(motor,owner,type,severity,message,type,v[0],critical?v[2]:v[1]));}}
+                else saveNewAlert(new MotorAlert(motor,owner,type,severity,message,type,v[0],critical?v[2]:v[1]));
+            } else active.ifPresent(a->{a.resolve();saveAlertStatus(a);});
         }
         if (anyCritical || anyWarning) createAutomaticWorkOrder(motor, owner, anyCritical);
+    }
+
+    private void saveNewAlert(MotorAlert alert) {
+        MotorAlert saved = alerts.save(alert);
+        if (saved != null && saved.getId() != null) {
+            notifications.createAlertNotification(saved);
+            streams.publishAlert(saved, "alert");
+        }
+    }
+
+    private void saveAlertStatus(MotorAlert alert) {
+        MotorAlert saved = alerts.save(alert);
+        if (saved != null && saved.getId() != null) streams.publishAlert(saved, "alert-status");
     }
 }

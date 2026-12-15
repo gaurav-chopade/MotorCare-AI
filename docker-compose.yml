@@ -11,7 +11,7 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -39,6 +39,7 @@ services:
       MQTT_PASSWORD: "${MQTT_PASSWORD:-}"
       MQTT_TOPIC_PREFIX: "${MQTT_TOPIC_PREFIX:-motorcare/telemetry}"
       MOTORCARE_API_TOKEN: "${MOTORCARE_API_TOKEN:-}"
+      MOTORCARE_ALLOW_DEMO_MODEL: "${MOTORCARE_ALLOW_DEMO_MODEL:-false}"
     ports:
       - "8080:8080"
     volumes:

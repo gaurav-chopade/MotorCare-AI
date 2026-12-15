@@ -30,7 +30,7 @@ public class MotorTelemetry {
         this.currentA=currentA; this.speedRpm=speedRpm; this.voltageV=voltageV;
         this.recordedAt=recordedAt; this.source=source;
     }
-    public Long getId(){return id;} public Long getMotorId(){return motor.getId();}
+    public Long getId(){return id;} public Long getOwnerId(){return motor.getOwner().getId();} public Long getMotorId(){return motor.getId();}
     public Double getTemperatureC(){return temperatureC;} public Double getVibrationMmS(){return vibrationMmS;}
     public Double getCurrentA(){return currentA;} public Double getSpeedRpm(){return speedRpm;}
     public Double getVoltageV(){return voltageV;} public LocalDateTime getRecordedAt(){return recordedAt;}

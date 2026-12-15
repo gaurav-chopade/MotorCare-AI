@@ -2,6 +2,7 @@ package com.motorcare.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.multipart.MultipartFile;
 import weka.classifiers.trees.RandomForest;
 import weka.classifiers.Evaluation;
@@ -14,7 +15,6 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 
 /** In-process Java ML implementation for the six-channel operational CSV workflow.
  * The built-in model is synthetic demonstration data, not an industrially validated model.
@@ -27,6 +27,7 @@ public class JavaMlService {
     private volatile RandomForest classifier;
     private volatile IsolationForestModel anomaly;
     private volatile String trainingSource = "synthetic demonstration baseline";
+    private final boolean allowDemoModel;
     private static final java.nio.file.Path MODEL_PATH=java.nio.file.Path.of("data/models/operational-java.model");
     @Value("${motorcare.screen.temperature-c:80}") private double screenTemperatureC = 80;
     @Value("${motorcare.screen.vibration-mm-s:4.5}") private double screenVibrationMmS = 4.5;
@@ -34,12 +35,23 @@ public class JavaMlService {
     @Value("${motorcare.screen.speed-rpm-min:1380}") private double screenSpeedRpmMin = 1380;
     @Value("${motorcare.screen.torque-nm:18}") private double screenTorqueNm = 18;
 
-    public JavaMlService() {
+    @Autowired
+    public JavaMlService(@Value("${motorcare.ml.allow-demo-model:false}") boolean allowDemoModel) {
+        this.allowDemoModel = allowDemoModel;
         ArrayList<Attribute> attrs = new ArrayList<>();
         for (String f : FEATURES) attrs.add(new Attribute(f));
         attrs.add(new Attribute("label", new ArrayList<>(classes)));
         attributes = List.copyOf(attrs);
-        if(!loadPersistedModel()) trainDemoModel();
+        boolean artifactExists = java.nio.file.Files.exists(MODEL_PATH);
+        boolean loaded = loadPersistedModel();
+        if (loaded && trainingSource.startsWith("synthetic demonstration") && !allowDemoModel) {
+            classifier = null; anomaly = null; trainingSource = "unavailable: synthetic model disabled"; loaded = false;
+        }
+        if (!loaded && artifactExists) {
+            classifier = null; anomaly = null;
+            if (!trainingSource.startsWith("unavailable:")) trainingSource = "unavailable: saved model could not be loaded";
+        } else if (!loaded && allowDemoModel) trainDemoModel();
+        else if (!loaded) { classifier = null; anomaly = null; trainingSource = "unavailable"; }
     }
 
     public synchronized void trainDemoModel() {
@@ -56,13 +68,13 @@ public class JavaMlService {
             rf.setNumIterations(250);
             rf.setSeed(42);
             rf.buildClassifier(data);
-            classifier = rf;
             double[][] x = new double[data.numInstances()][FEATURES.size()];
             for (int i=0;i<data.numInstances();i++) for(int j=0;j<FEATURES.size();j++) x[i][j]=data.instance(i).value(j);
-            anomaly = new IsolationForestModel(100, 256, .08, 42);
-            anomaly.fit(x);
+            IsolationForestModel demoAnomaly = new IsolationForestModel(100, 256, .08, 42);
+            demoAnomaly.fit(x);
+            classifier = rf;
+            anomaly = demoAnomaly;
             trainingSource = "synthetic demonstration baseline";
-            persistModels();
         } catch (Exception e) { throw new IllegalStateException("Could not initialize Java ML models", e); }
     }
 
@@ -74,14 +86,15 @@ public class JavaMlService {
         ArrayList<Attribute> attrs=new ArrayList<>(); for(String f:FEATURES)attrs.add(new Attribute(f)); attrs.add(new Attribute("label",new ArrayList<>(labels)));
         Instances data=new Instances("motorcare-labelled",attrs,rows.size()); data.setClassIndex(FEATURES.size());
         for(int ri=0;ri<rows.size();ri++){Map<String,String> row=rows.get(ri);double[] vals=new double[FEATURES.size()+1];for(int j=0;j<FEATURES.size();j++){String v=row.get(FEATURES.get(j));try{vals[j]=Double.parseDouble(v);if(!Double.isFinite(vals[j]))throw new NumberFormatException();}catch(Exception e){throw new IllegalArgumentException("Invalid feature value at CSV row "+(ri+2)+": "+FEATURES.get(j));}}vals[FEATURES.size()]=labels.indexOf(row.get("label").trim().toUpperCase(Locale.ROOT));data.add(new DenseInstance(1,vals));}
-        RandomForest cvModel=new RandomForest();cvModel.setNumIterations(300);cvModel.setSeed(42);Evaluation evaluation=new Evaluation(data);evaluation.crossValidateModel(cvModel,data,5,new Random(42));RandomForest rf=new RandomForest();rf.setNumIterations(300);rf.setSeed(42);rf.buildClassifier(data);classifier=rf;classes=List.copyOf(labels);Map<String,Object> report=new LinkedHashMap<>();double[][] confusion=evaluation.confusionMatrix();for(int i=0;i<labels.size();i++)report.put(labels.get(i),Map.of("precision",evaluation.precision(i),"recall",evaluation.recall(i),"f1Score",evaluation.fMeasure(i),"support",(int)Arrays.stream(confusion[i]).sum()));
+        RandomForest cvModel=new RandomForest();cvModel.setNumIterations(300);cvModel.setSeed(42);Evaluation evaluation=new Evaluation(data);evaluation.crossValidateModel(cvModel,data,5,new Random(42));RandomForest rf=new RandomForest();rf.setNumIterations(300);rf.setSeed(42);rf.buildClassifier(data);List<String> trainedClasses=List.copyOf(labels);Map<String,Object> report=new LinkedHashMap<>();double[][] confusion=evaluation.confusionMatrix();for(int i=0;i<labels.size();i++)report.put(labels.get(i),Map.of("precision",evaluation.precision(i),"recall",evaluation.recall(i),"f1Score",evaluation.fMeasure(i),"support",(int)Arrays.stream(confusion[i]).sum()));
         double[][] x=new double[data.numInstances()][FEATURES.size()];for(int i=0;i<x.length;i++)for(int j=0;j<FEATURES.size();j++)x[i][j]=data.instance(i).value(j);
-        IsolationForestModel iso=new IsolationForestModel(100,256,.08,42);iso.fit(x);anomaly=iso;trainingSource="user-labelled operational CSV dataset";persistModels();
+        IsolationForestModel iso=new IsolationForestModel(100,256,.08,42);iso.fit(x);String source="user-labelled operational CSV dataset";persistModels(rf,iso,trainedClasses,source);classifier=rf;classes=trainedClasses;anomaly=iso;trainingSource=source;
         return Map.of("status","trained","rows",rows.size(),"classes",labels,"classifier","Java Weka Random Forest","anomalyDetector","Java Isolation Forest","accuracy",evaluation.pctCorrect()/100.0,"report",report,"confusionMatrix",confusion,"note","Five-fold cross-validation is an internal estimate, not a substitute for independent asset-level validation.");
     }
 
     private boolean loadPersistedModel(){try{if(!java.nio.file.Files.exists(MODEL_PATH))return false;try(java.io.ObjectInputStream in=new java.io.ObjectInputStream(java.nio.file.Files.newInputStream(MODEL_PATH))){Object[] saved=(Object[])in.readObject();classifier=(RandomForest)saved[0];anomaly=(IsolationForestModel)saved[1];classes=(List<String>)saved[2];trainingSource=(String)saved[3];return classifier!=null&&anomaly!=null;}}catch(Exception ex){return false;}}
-    private void persistModels(){try{java.nio.file.Files.createDirectories(MODEL_PATH.getParent());try(java.io.ObjectOutputStream out=new java.io.ObjectOutputStream(java.nio.file.Files.newOutputStream(MODEL_PATH))){out.writeObject(new Object[]{classifier,anomaly,classes,trainingSource});}}catch(Exception ex){throw new IllegalStateException("Could not persist Java ML models",ex);}}
+    public Map<String,Object> modelStatus(){String status=classifier==null||anomaly==null?"UNAVAILABLE":trainingSource.startsWith("synthetic demonstration")?"SYNTHETIC_DEMO":"TRAINED";return Map.of("status",status,"trainingData",trainingSource,"classifier","Java Weka Random Forest","anomalyDetector","Java Isolation Forest","demoModeEnabled",allowDemoModel);}
+    private void persistModels(RandomForest candidateClassifier,IsolationForestModel candidateAnomaly,List<String> candidateClasses,String source){java.nio.file.Path temporary=null;try{java.nio.file.Files.createDirectories(MODEL_PATH.getParent());temporary=java.nio.file.Files.createTempFile(MODEL_PATH.getParent(),"operational-java-",".tmp");try(java.io.ObjectOutputStream out=new java.io.ObjectOutputStream(java.nio.file.Files.newOutputStream(temporary))){out.writeObject(new Object[]{candidateClassifier,candidateAnomaly,candidateClasses,source});out.flush();}try{java.nio.file.Files.move(temporary,MODEL_PATH,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}catch(java.nio.file.AtomicMoveNotSupportedException ex){java.nio.file.Files.move(temporary,MODEL_PATH,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}}catch(Exception ex){throw new IllegalStateException("Could not persist Java ML models",ex);}finally{if(temporary!=null)try{java.nio.file.Files.deleteIfExists(temporary);}catch(java.io.IOException ignored){}}}
 
     private void addDemo(Instances data, Random r, double[] means, double[] sd, int label) {
         double[] values = new double[FEATURES.size()+1];
@@ -96,6 +109,7 @@ public class JavaMlService {
         List<Map<String,String>> rows = readCsv(file);
         if(rows.isEmpty()) throw new IllegalArgumentException("CSV has no data rows");
         if(rows.size()>10000) throw new IllegalArgumentException("Maximum 10,000 rows per upload");
+        if(classifier==null||anomaly==null) throw new IllegalStateException("No trained operational Java ML model is available");
         int[] counts = new int[3];
         List<Map<String,Object>> results = new ArrayList<>();
         ArrayList<Attribute> predictionAttributes=new ArrayList<>(); for(String f:FEATURES)predictionAttributes.add(new Attribute(f)); predictionAttributes.add(new Attribute("label",new ArrayList<>(classes))); Instances header = new Instances("motorcare-input", predictionAttributes, 0); header.setClassIndex(FEATURES.size());
@@ -117,7 +131,7 @@ public class JavaMlService {
             Map<String,Object> result=new LinkedHashMap<>(); result.put("rowNumber",idx+1); result.put("motorId",row.getOrDefault("motor_id","UNSPECIFIED")); result.put("predictedPattern",label); result.put("status",status); result.put("modelConfidence",Math.round(probs[best]*10000.0)/100.0); result.put("anomalyDetected",outlier); result.put("anomalyScore",Math.round(anomalyScore*10000.0)/10000.0); result.put("screeningFlags",flags); result.put("readings",readings); results.add(result);
         }
         Map<String,Object> summary=Map.of("HEALTHY",counts[0],"WARNING",counts[1],"CRITICAL",counts[2]);
-        Map<String,Object> modelInfo=new LinkedHashMap<>(); modelInfo.put("classifier","Java Weka Random Forest"); modelInfo.put("anomalyDetector","Java Isolation Forest"); modelInfo.put("trainingData",trainingSource); modelInfo.put("warning","Research/educational output only. Validate using representative labelled motor data before operational use."); modelInfo.put("screeningLimits",Map.of("temperature_c",screenTemperatureC,"vibration_mm_s",screenVibrationMmS,"current_a",screenCurrentA,"speed_rpm_min",screenSpeedRpmMin,"torque_nm",screenTorqueNm)); modelInfo.put("explanationNote","Screening flags are configurable review prompts, not fault diagnoses or universal standards.");
+        Map<String,Object> modelInfo=new LinkedHashMap<>(); modelInfo.put("classifier","Java Weka Random Forest"); modelInfo.put("anomalyDetector","Java Isolation Forest"); modelInfo.put("trainingData",trainingSource); modelInfo.put("mode",trainingSource.startsWith("synthetic demonstration")?"SYNTHETIC_DEMO":"TRAINED"); modelInfo.put("warning","Research/educational output only. Validate using representative labelled motor data before operational use."); modelInfo.put("screeningLimits",Map.of("temperature_c",screenTemperatureC,"vibration_mm_s",screenVibrationMmS,"current_a",screenCurrentA,"speed_rpm_min",screenSpeedRpmMin,"torque_nm",screenTorqueNm)); modelInfo.put("explanationNote","Screening flags are configurable review prompts, not fault diagnoses or universal standards.");
         Map<String,Object> response=new LinkedHashMap<>(); response.put("filename",file.getOriginalFilename()); response.put("totalRows",results.size()); response.put("summary",summary); response.put("results",results); response.put("modelInfo",modelInfo); return response;
     }
 
